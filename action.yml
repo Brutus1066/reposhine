@@ -1,0 +1,26 @@
+name: RepoShine
+description: Score how ready your repository is to be noticed, with fixes in the job summary.
+author: Kindware
+branding:
+  icon: star
+  color: orange
+inputs:
+  repo:
+    description: Repository to check, as owner/name
+    default: ${{ github.repository }}
+  min-score:
+    description: Fail the job below this score (0 never fails)
+    default: '0'
+  token:
+    description: Token used to read the GitHub API
+    default: ${{ github.token }}
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        GITHUB_TOKEN: ${{ inputs.token }}
+        REPO: ${{ inputs.repo }}
+        MIN: ${{ inputs.min-score }}
+        ACTION_DIR: ${{ github.action_path }}
+      run: node "$ACTION_DIR/cli.mjs" "$REPO" --min "$MIN"

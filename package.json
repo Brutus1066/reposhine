@@ -1,0 +1,14 @@
+{
+  "name": "reposhine",
+  "version": "1.0.0",
+  "description": "Is your GitHub repository ready to be noticed? A score, one-click fixes and a CI check.",
+  "type": "module",
+  "bin": { "reposhine": "cli.mjs" },
+  "files": ["cli.mjs", "core.mjs"],
+  "engines": { "node": ">=20" },
+  "license": "MIT",
+  "author": "Kindware (https://kindware.dev)",
+  "homepage": "https://kindware.dev/reposhine/",
+  "repository": { "type": "git", "url": "git+https://github.com/Brutus1066/reposhine.git" },
+  "keywords": ["github", "readme", "open-source", "cli", "github-actions", "discoverability"]
+}
