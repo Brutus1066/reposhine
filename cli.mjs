@@ -24,12 +24,14 @@ try {
   } else {
     console.log(`\n${clean(report.repo.fullName)}: ${report.score}/100 (${report.grade})\n`);
     for (const c of report.checks) console.log(`  ${c.ok ? 'pass' : 'MISS'}  ${c.title}${c.ok ? '' : ` (+${c.points})\n        ${c.action}`}`);
+    if (report.broken.length) console.log(`\nBroken links in the README (not scored):\n${report.broken.map((b) => `  ${clean(b)}`).join('\n')}`);
     console.log(`\nOne-click fixes: https://kindware.dev/reposhine/?repo=${report.repo.fullName}\n`);
   }
   if (process.env.GITHUB_STEP_SUMMARY) {
     const rows = report.fixes.map((c) => `| ${c.points} | ${c.title} | ${c.action} |`).join('\n');
+    const dead = report.broken.length ? `\n### Broken links in the README\n\n${report.broken.map((b) => `- \`${clean(b).replaceAll('`', '')}\``).join('\n')}\n` : '';
     await appendFile(process.env.GITHUB_STEP_SUMMARY,
-      `## RepoShine: ${report.score}/100 (${report.grade})\n\n${rows ? `| Points | Missing | Fix |\n|---|---|---|\n${rows}\n` : 'Everything passes.\n'}\n[One-click fixes](https://kindware.dev/reposhine/?repo=${report.repo.fullName})\n`);
+      `## RepoShine: ${report.score}/100 (${report.grade})\n\n${rows ? `| Points | Missing | Fix |\n|---|---|---|\n${rows}\n` : 'Everything passes.\n'}${dead}\n[One-click fixes](https://kindware.dev/reposhine/?repo=${report.repo.fullName})\n`);
   }
   process.exitCode = report.score < min ? 1 : 0;
 } catch (error) {

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseRepo, readmeFacts, evaluate, fetchRepo, launchPost, badgeMarkdown } from '../core.mjs';
+import { parseRepo, readmeFacts, evaluate, fetchRepo, launchPost, badgeMarkdown, brokenLinks, localTargets } from '../core.mjs';
 
 const now = Date.parse('2026-12-07T00:00:00Z');
 const good = `# Tool\n\nTool is a small command line program that renames your photos safely.\n\n![shot](docs/shot.png)\n\n## Install\n\n\`\`\`sh\ncargo install tool\n\`\`\`\n\n## Usage\n\n\`\`\`sh\ntool ./photos\n\`\`\`\n${'More detail. '.repeat(60)}`;
@@ -55,6 +55,35 @@ test('fetch explains rate limits and private or missing repos', async () => {
   await assert.rejects(fetchRepo({ owner: 'me', name: 'tool' }, { fetcher: respond({ '': [429, {}] }) }), /limited requests/);
   await assert.rejects(fetchRepo({ owner: 'me', name: 'tool' }, { fetcher: respond({}) }), /No public repository/);
   await assert.rejects(fetchRepo({ owner: 'me', name: 'tool' }, { fetcher: respond({ '': [200, repo({ private: true })] }) }), /No public repository/);
+});
+
+const tree = [{ path: 'docs', type: 'tree' }, { path: 'docs/shot.png', type: 'blob' }, { path: 'LICENSE', type: 'blob' }, { path: 'a b (1).md', type: 'blob' }, { path: 'vendor/lib', type: 'commit' }];
+test('finds links to files that are not there', () => {
+  const readme = '![a](docs/shot.png) ![b](Docs/shot.png) [c](missing.md) <img src="/gone.gif"> [![l](https://x/b.svg)](LICENSE)\n\n[ref]: ./nope.txt';
+  assert.deepEqual(brokenLinks(readme, 'README.md', tree).sort(), ['./nope.txt', '/gone.gif', 'Docs/shot.png', 'missing.md']);
+});
+test('does not flag web links, anchors, GitHub pages, code, folders or submodules', () => {
+  const readme = '[a](https://x.dev) [b](#usage) [c](mailto:a@b.c) [d](../../issues) [e](docs/) [f](a%20b%20(1).md) [g](vendor/lib/x.md) [h](LICENSE#top) `[i](no.md)`\n```\n[j](no.md)\n```\n<!-- [k](no.md) -->';
+  assert.deepEqual(brokenLinks(readme, 'README.md', tree), []);
+});
+test('links are resolved from the folder the README is in', () =>
+  assert.deepEqual(localTargets('![a](shot.png) [b](../LICENSE)', 'docs/README.md').map((l) => l.path), ['docs/shot.png', 'LICENSE']));
+test('a hostile README does not slow the link check', () => {
+  const start = performance.now();
+  for (const unit of ['](', '](a(', '<a ', '[x]:', '`']) localTargets(unit.repeat(200_000 / unit.length));
+  assert.ok(performance.now() - start < 3000);
+});
+test('the file list is requested only when the README links to files', async () => {
+  const asked = [];
+  const readme = (text) => async (url) => {
+    asked.push(url);
+    const body = url.endsWith('/tool') ? repo() : url.endsWith('/readme') ? { path: 'README.md', content: Buffer.from(text).toString('base64') } : url.includes('/git/trees/') ? { tree, truncated: false } : null;
+    return { status: body ? 200 : 404, ok: Boolean(body), json: async () => body };
+  };
+  assert.deepEqual((await fetchRepo({ owner: 'me', name: 'tool' }, { fetcher: readme('[x](gone.md)') })).broken, ['gone.md']);
+  asked.length = 0;
+  await fetchRepo({ owner: 'me', name: 'tool' }, { fetcher: readme('[x](https://x.dev)') });
+  assert.ok(!asked.some((u) => u.includes('/git/trees/')));
 });
 
 const quick = (fn) => {

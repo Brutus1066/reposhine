@@ -44,6 +44,10 @@ jobs:
 
 The score and what to fix appear in the job summary.
 
+## Broken README links
+
+RepoShine also lists images and links in your README that point at files which are not in the repository, including wrong upper or lower case. They are reported alongside the score and do not change it.
+
 ## What the score means
 
 | Score | Grade |

@@ -18,7 +18,7 @@ export function parseRepo(input) {
 
 export class GitHubError extends Error {}
 
-/** Collects everything the checks need. Up to seven requests to the public GitHub API. */
+/** Collects everything the checks need. Up to eight requests to the public GitHub API. */
 export async function fetchRepo({ owner, name }, { token, fetcher = fetch } = {}) {
   const headers = { Accept: 'application/vnd.github+json' };
   if (token) headers.Authorization = `Bearer ${token}`;
@@ -45,7 +45,59 @@ export async function fetchRepo({ owner, name }, { token, fetcher = fetch } = {}
     const list = await get('/contents/.github/ISSUE_TEMPLATE', from);
     issueTemplates = Array.isArray(list) && list.some((f) => /\.(?:md|ya?ml)$/i.test(f.name) && !/^config\.ya?ml$/i.test(f.name));
   }
-  return { repo, community, readme: readme ? decodeBase64(readme.content) : '', readmePath: readme?.path, release, workflows, issueTemplates };
+  const text = readme ? decodeBase64(readme.content) : '';
+  // The file list is only fetched when the README points at files in the repository.
+  let broken = [];
+  if (localTargets(text, readme?.path).length) {
+    const listing = await get('/git/trees/HEAD?recursive=1');
+    if (listing && !listing.truncated) broken = brokenLinks(text, readme.path, listing.tree);
+  }
+  return { repo, community, readme: text, readmePath: readme?.path, release, workflows, issueTemplates, broken };
+}
+
+const TARGET = String.raw`((?:[^()\s<>"']|\([^()\s]{0,200}\)){1,600})`;
+const TARGETS = [
+  new RegExp(String.raw`\]\([ \t]*<?${TARGET}`, 'g'),
+  /<(?:a|img|video|source)\b[^>]{0,600}?\b(?:href|src)=["']([^"'\n]{1,600})/gi,
+  /^[ \t]{0,3}\[[^\]\n]{1,100}\]:[ \t]*<?([^\s>]{1,600})/gm,
+  /^\.\. (?:image|figure)::[ \t]*(\S{1,600})/gm,
+];
+
+/** Files and folders the README links to inside its own repository, as paths from the root. */
+export function localTargets(markdown, readmePath = 'README.md') {
+  const text = stripComments(String(markdown).slice(0, README_LIMIT).replace(/\r\n?/g, '\n'));
+  const prose = splitReadme(text).prose.filter((line) => !/^(?: {4,}|\t)/.test(line)).join('\n').replace(/`[^`\n]*`/g, '');
+  const found = new Map();
+  for (const pattern of TARGETS) {
+    for (const [, raw] of prose.matchAll(pattern)) {
+      if (/^(?:[a-z][a-z0-9+.-]*:|#|\/\/|\?)/i.test(raw)) continue;
+      let target = raw.split(/[?#]/)[0];
+      try {
+        target = decodeURIComponent(target);
+      } catch {
+        // Not URL encoded; use it as written.
+      }
+      const parts = target.startsWith('/') ? [] : readmePath.split('/').slice(0, -1);
+      let outside = false;
+      for (const part of target.split('/')) {
+        if (part === '..') outside ||= parts.pop() === undefined;
+        else if (part && part !== '.') parts.push(part);
+      }
+      // Paths that climb above the repository are GitHub's own pages, such as ../../issues.
+      if (!outside && parts.length) found.set(parts.join('/'), raw);
+    }
+  }
+  return [...found].map(([path, written]) => ({ path, written }));
+}
+
+/** Links that point at nothing. GitHub paths are case sensitive, so "Docs/a.png" is not "docs/a.png". */
+export function brokenLinks(markdown, readmePath, tree) {
+  const paths = new Set(tree.map((entry) => entry.path));
+  const submodules = tree.filter((entry) => entry.type === 'commit').map((entry) => `${entry.path}/`);
+  return localTargets(markdown, readmePath)
+    .filter(({ path }) => !paths.has(path) && !submodules.some((s) => path.startsWith(s)))
+    .map(({ written }) => written)
+    .slice(0, 20);
 }
 
 function decodeBase64(content) {
@@ -233,6 +285,8 @@ export function evaluate(data, now = Date.now()) {
   const grade = score >= 90 ? 'Shining' : score >= 70 ? 'Nearly there' : score >= 40 ? 'Easy to miss' : 'Hidden';
   return {
     score, grade, checks,
+    broken: data.broken ?? [],
+    editReadme,
     fixes: checks.filter((c) => !c.ok).sort((a, b) => b.points - a.points),
     repo: { fullName: repo.full_name, name: repo.name, description, language: repo.language, stars: repo.stargazers_count, url: base, archived: repo.archived },
   };
